@@ -1,8 +1,7 @@
 # Environment variables and secrets
 .env
-*.env
-.env.local
-.env.*.local
+.env.*
+!.env.example
 
 # Python
 __pycache__/
@@ -67,3 +66,32 @@ test_embeddings_output.json
 
 # Gemini / AI assistant
 .gemini/
+
+# Local OpenCode configuration
+/AGENTS.md
+/opencode.json
+/SKILLS-INDEX.md
+
+# ChromaDB and migration data
+data/chroma_db/
+data/chroma_db_*/
+data/chroma_db_backup*/
+data/chroma_db_backup_before_*/
+data/chroma_db_promoting*/
+data/sessions/
+data/sessions_backup*/
+data/embedding_cache.json
+data/embedding_cache_backup_*.json
+data/*.manifest.json
+
+# Local config cache
+config/data/embedding_cache.json
+
+# Temporary files
+*.tmp
+*.bak
+
+# Local-only maintenance scripts and migration tests
+/scripts/
+/tests/test_embedding_model_migration.py
+/tests/test_migration_workflow.py

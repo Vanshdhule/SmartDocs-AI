@@ -9,6 +9,7 @@ streamlit==1.35.0
 # both langchain==0.2.16 and langchain-openai==0.1.25 simultaneously.
 langchain==0.2.16
 langchain-openai==0.1.25
+langchain-core>=0.2.0,<0.3.0
 
 # ── OpenAI SDK ────────────────────────────────────────────────────────────────
 openai==1.55.3
@@ -18,7 +19,9 @@ httpx==0.27.2
 tiktoken==0.7.0
 
 # ── Vector database ───────────────────────────────────────────────────────────
-chromadb==0.5.0
+# chromadb 0.5.x is the last version with the legacy API used by this codebase
+# Do not upgrade to 1.0+ without migrating to the new ChromaDB API
+chromadb==0.5.5
 
 # ── PDF processing ────────────────────────────────────────────────────────────
 PyMuPDF==1.24.4

@@ -1,74 +1,156 @@
-# test_search_engine.py
-"""
-Task 10 – Similarity Search Test Suite
-Tests 10 diverse queries against the indexed document collection.
-Requires: at least one PDF to be indexed in ChromaDB first.
-"""
+"""Search scoring/filter unit tests; no API calls or database required."""
+import pytest
+from unittest.mock import MagicMock
+
+# SearchEngine imports its concrete adapters at module import time. Skip these
+# tests cleanly when project runtime dependencies are not installed.
+for dependency in ("chromadb", "tiktoken", "langchain_openai", "langchain_core"):
+    pytest.importorskip(dependency)
 
 from backend.search_engine import SearchEngine
 
-engine = SearchEngine()
 
-# 10 diverse queries — factual, conceptual, comparative, multi-part, unanswerable
-QUERIES = [
-    # Factual / specific
-    "What year did Einstein publish his five groundbreaking papers?",
-    "What was Einstein's initial position at the Swiss Patent Office?",
-    "What is the photoelectric effect and how did Einstein explain it?",
-
-    # Conceptual
-    "What is the special theory of relativity and what are its core principles?",
-    "How does Einstein's concept of space-time differ from Newton's absolute space?",
-    "What role does the speed of light play in Einstein's theories?",
-
-    # Comparative / analytical
-    "What parallel does the editor draw between Einstein and another scientist?",
-    "How did Einstein's approach to physics differ from experimental physicists of his era?",
-
-    # Multi-part / synthesis
-    "What was the key idea that resolved Einstein's seven-year struggle, and what theory did it lead to?",
-
-    # Unanswerable (should return 'not found in documents')
-    "What did Einstein eat for breakfast on his birthday in 1921?",
-]
+def make_engine(distance_space):
+    engine = SearchEngine.__new__(SearchEngine)
+    engine.vector_db = type("VectorStoreStub", (), {"distance_space": distance_space})()
+    # Mock embedding_generator for methods that need it
+    engine.embedding_generator = MagicMock()
+    engine.embedding_generator.generate_embedding.return_value = [0.1] * 2048
+    return engine
 
 
-def run_search_tests():
-    print("=" * 80)
-    print("  SmartDoc AI – Search Engine Test Suite (10 Queries)")
-    print("=" * 80)
-
-    passed = 0
-    failed = 0
-
-    for i, query in enumerate(QUERIES, 1):
-        print(f"\n[Query {i}/10] {query}")
-        print("-" * 60)
-
-        try:
-            results = engine.search_similar_chunks(query)
-
-            if results:
-                for r in results:
-                    score = r.get("relevance_score", 0.0)
-                    page  = r.get("page", "?")
-                    text  = r.get("text", "")[:120]
-                    src   = r.get("source", "unknown")
-                    print(f"  ✅ Score: {score:.4f} | Source: {src} | Page: {page}")
-                    print(f"     {text}...")
-                passed += 1
-            else:
-                print("  ℹ️  No results above threshold — query may be unanswerable from documents.")
-                passed += 1  # Expected for out-of-scope queries
-
-        except Exception as e:
-            print(f"  ❌ ERROR: {e}")
-            failed += 1
-
-    print("\n" + "=" * 80)
-    print(f"  Results: {passed} passed | {failed} failed out of {len(QUERIES)} queries")
-    print("=" * 80)
+def test_cosine_distance_maps_to_similarity():
+    engine = make_engine("cosine")
+    results = engine.calculate_relevance_score([
+        {"distance": 0.1}, {"distance": 0.6}, {"distance": 1.5},
+    ])
+    assert [row["relevance_score"] for row in results] == [0.9, 0.4, -0.5]
 
 
-if __name__ == "__main__":
-    run_search_tests()
+def test_legacy_l2_distance_uses_monotonic_score():
+    engine = make_engine("l2")
+    results = engine.calculate_relevance_score([
+        {"distance": 0.0}, {"distance": 1.0}, {"distance": 3.0},
+    ])
+    scores = [row["relevance_score"] for row in results]
+    assert scores == [1.0, 0.5, 0.25]
+    assert scores[0] > scores[1] > scores[2]
+
+
+def test_threshold_filter_uses_precomputed_metric_score():
+    results = [
+        {"relevance_score": 0.9},
+        {"relevance_score": 0.3},
+        {"relevance_score": 0.1},
+    ]
+    assert SearchEngine.filter_by_threshold(results, 0.25) == results[:2]
+
+
+def test_reranking_is_descending_by_similarity():
+    results = [{"relevance_score": 0.2}, {"relevance_score": 0.8}]
+    assert SearchEngine.rerank_results(results) == list(reversed(results))
+
+
+class _FakeQA:
+    def __init__(self, stream_by_model=None, generate_error="model unavailable"):
+        self.model = "secondary"
+        self.switches = []
+        self.stream_by_model = stream_by_model or {}
+        self.generate_error = generate_error
+        self.generate_calls = 0
+        self.finalize_calls = 0
+
+    def switch_model(self, model):
+        self.switches.append(model)
+        self.model = model
+
+    def generate_answer(self, question, chunks, required_sources=None, missing_sources=None):
+        self.generate_calls += 1
+        raise RuntimeError(f"{self.model}: {self.generate_error}")
+
+    def stream_answer(self, question, chunks, required_sources=None, missing_sources=None):
+        yield from self.stream_by_model[self.model]()
+
+    def finalize_answer(self, question, answer, retrieved_chunks, required_sources=None, missing_sources=None, context_chunks=None):
+        self.finalize_calls += 1
+        return {
+            "answer": answer,
+            "citations": [],
+            "quality_check_passed": False,
+            "citation_validation_passed": False,
+            "model_used": self.model,
+        }
+
+    def get_last_context_chunks(self):
+        return []
+
+
+def make_fallback_engine(qa):
+    engine = SearchEngine.__new__(SearchEngine)
+    engine.preferred_model = "primary"
+    engine.active_model = "secondary"
+    engine.active_workspace = "Default"
+    engine.qa_engine = qa
+    # Mock _search_with_source_coverage to return chunks directly
+    # This avoids needing to mock embedding_generator and vector_db internals
+    engine._search_with_source_coverage = lambda **_kwargs: (
+        [{"source": "source.pdf", "page": 1, "text": "retrieved source text", "chunk_id": "c1"}],
+        [],  # required_sources
+        []   # missing_sources
+    )
+    engine._secondary_model = lambda: "secondary"
+    return engine
+
+
+def test_ask_both_model_failures_return_raw_fallback_without_exception_scope_error():
+    qa = _FakeQA(generate_error="request failed")
+    engine = make_fallback_engine(qa)
+
+    result = engine.ask("question")
+
+    assert result["fallback_tier"] == 3
+    assert "primary: request failed" in result["answer"]
+    assert "secondary: request failed" in result["answer"]
+    assert engine.active_model == "primary"
+
+
+def test_stream_retries_preferred_model_and_uses_only_one_finalization():
+    def successful_stream():
+        yield "grounded "
+        yield "answer"
+
+    qa = _FakeQA(stream_by_model={"primary": successful_stream, "secondary": successful_stream})
+    engine = make_fallback_engine(qa)
+    engine._attach_retrieval_metadata = SearchEngine._attach_retrieval_metadata.__get__(engine)
+
+    events = list(engine.stream_ask("question"))
+
+    assert events[-1]["done"] is True
+    assert events[-1]["fallback_tier"] == 1
+    assert events[-1]["answer"] == "grounded answer"
+    assert qa.switches[0] == "primary"
+    assert qa.finalize_calls == 1
+
+
+def test_stream_resets_partial_primary_output_before_secondary_fallback():
+    def broken_primary_stream():
+        yield "partial text"
+        raise RuntimeError("primary stream broke")
+
+    def successful_secondary_stream():
+        yield "secondary answer"
+
+    qa = _FakeQA(stream_by_model={
+        "primary": broken_primary_stream,
+        "secondary": successful_secondary_stream,
+    })
+    engine = make_fallback_engine(qa)
+    engine._attach_retrieval_metadata = SearchEngine._attach_retrieval_metadata.__get__(engine)
+
+    events = list(engine.stream_ask("question"))
+
+    assert any(event.get("reset") for event in events)
+    assert events[-1]["done"] is True
+    assert events[-1]["fallback_tier"] == 2
+    assert events[-1]["answer"] == "secondary answer"
+    assert qa.finalize_calls == 1

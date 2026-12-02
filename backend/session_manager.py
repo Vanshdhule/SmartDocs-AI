@@ -5,9 +5,10 @@ Each session tracks its active workspace and workspace history.
 """
 
 import json
+import os
 import uuid
 import logging
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Dict, Any, List, Optional
 
@@ -36,8 +37,8 @@ class SessionManager:
     def create_session(self) -> Dict[str, Any]:
         session = {
             "session_id":       str(uuid.uuid4()),
-            "created_at":       datetime.utcnow().isoformat(),
-            "last_active":      datetime.utcnow().isoformat(),
+            "created_at":       datetime.now(timezone.utc).isoformat(),
+            "last_active":      datetime.now(timezone.utc).isoformat(),
             "chat_history":     [],
             "uploaded_docs":    [],
             "total_chunks":     0,
@@ -50,7 +51,7 @@ class SessionManager:
             "workspaces": {
                 DEFAULT_WORKSPACE_NAME: {
                     "name":         DEFAULT_WORKSPACE_NAME,
-                    "created_at":   datetime.utcnow().isoformat(),
+                    "created_at":   datetime.now(timezone.utc).isoformat(),
                     "uploaded_docs": [],
                     "total_chunks":  0,
                     "total_pages":   0,
@@ -74,12 +75,17 @@ class SessionManager:
     def set_active_workspace(
         self, session: Dict[str, Any], workspace_name: str
     ) -> None:
+        if not isinstance(workspace_name, str) or not workspace_name.strip():
+            raise ValueError("Workspace name cannot be empty.")
+        workspace_name = workspace_name.strip()
+        if not isinstance(session.get("workspaces"), dict):
+            session["workspaces"] = {}
         session["active_workspace"] = workspace_name
         # Ensure workspace entry exists
-        if workspace_name not in session.get("workspaces", {}):
-            session.setdefault("workspaces", {})[workspace_name] = {
+        if workspace_name not in session["workspaces"]:
+            session["workspaces"][workspace_name] = {
                 "name":          workspace_name,
-                "created_at":    datetime.utcnow().isoformat(),
+                "created_at":    datetime.now(timezone.utc).isoformat(),
                 "uploaded_docs": [],
                 "total_chunks":  0,
                 "total_pages":   0,
@@ -89,12 +95,17 @@ class SessionManager:
         self, session: Dict[str, Any], workspace_name: str
     ) -> bool:
         """Create a new workspace. Returns False if it already exists."""
-        workspaces = session.setdefault("workspaces", {})
+        if not isinstance(workspace_name, str) or not workspace_name.strip():
+            raise ValueError("Workspace name cannot be empty.")
+        workspace_name = workspace_name.strip()
+        if not isinstance(session.get("workspaces"), dict):
+            session["workspaces"] = {}
+        workspaces = session["workspaces"]
         if workspace_name in workspaces:
             return False
         workspaces[workspace_name] = {
             "name":          workspace_name,
-            "created_at":    datetime.utcnow().isoformat(),
+            "created_at":    datetime.now(timezone.utc).isoformat(),
             "uploaded_docs": [],
             "total_chunks":  0,
             "total_pages":   0,
@@ -119,52 +130,108 @@ class SessionManager:
         """Add an indexed document entry to a workspace."""
         workspaces = session.setdefault("workspaces", {})
         ws_data    = workspaces.setdefault(workspace_name, {
-            "name": workspace_name, "created_at": datetime.utcnow().isoformat(),
+            "name": workspace_name, "created_at": datetime.now(timezone.utc).isoformat(),
             "uploaded_docs": [], "total_chunks": 0, "total_pages": 0,
         })
-        existing_names = [d["name"] for d in ws_data.get("uploaded_docs", [])]
-        if doc_entry["name"] not in existing_names:
-            ws_data.setdefault("uploaded_docs", []).append(doc_entry)
-            ws_data["total_chunks"] = ws_data.get("total_chunks", 0) + doc_entry.get("chunks", 0)
-            ws_data["total_pages"]  = ws_data.get("total_pages",  0) + doc_entry.get("pages",  0)
+        docs = ws_data.setdefault("uploaded_docs", [])
+        updated = False
+        for index, existing in enumerate(docs):
+            if existing.get("name") == doc_entry.get("name"):
+                docs[index] = dict(doc_entry)
+                updated = True
+                break
+        if not updated:
+            docs.append(dict(doc_entry))
+        ws_data["total_chunks"] = sum(int(doc.get("chunks", 0) or 0) for doc in docs)
+        ws_data["total_pages"] = sum(int(doc.get("pages", 0) or 0) for doc in docs)
 
     def remove_doc_from_workspace(
         self, session: Dict[str, Any], workspace_name: str, doc_name: str
     ) -> None:
         ws_data = session.get("workspaces", {}).get(workspace_name, {})
-        ws_data["uploaded_docs"] = [
-            d for d in ws_data.get("uploaded_docs", [])
-            if d["name"] != doc_name
+        docs = [
+            doc for doc in ws_data.get("uploaded_docs", [])
+            if doc.get("name") != doc_name
         ]
+        ws_data["uploaded_docs"] = docs
+        ws_data["total_chunks"] = sum(int(doc.get("chunks", 0) or 0) for doc in docs)
+        ws_data["total_pages"] = sum(int(doc.get("pages", 0) or 0) for doc in docs)
 
     def list_workspace_names(self, session: Dict[str, Any]) -> List[str]:
         return list(session.get("workspaces", {DEFAULT_WORKSPACE_NAME: {}}).keys())
 
     # ── Persist / load ────────────────────────────────────────────────────────
 
+    def _session_path(self, session_id: str) -> Path:
+        """Resolve only UUID session identifiers; reject path traversal."""
+        try:
+            safe_id = str(uuid.UUID(str(session_id)))
+        except (ValueError, TypeError, AttributeError) as exc:
+            raise ValueError("Invalid session ID.") from exc
+        return Path(SESSIONS_DIR) / f"{safe_id}.json"
+
     def save_session_state(self, session: Dict[str, Any]) -> str:
-        session["last_active"] = datetime.utcnow().isoformat()
-        sid  = session.get("session_id", "unknown")
-        path = Path(SESSIONS_DIR) / f"{sid}.json"
+        session["last_active"] = datetime.now(timezone.utc).isoformat()
+        path = self._session_path(session.get("session_id"))
         serialisable = json.loads(json.dumps(session, default=str))
-        with open(path, "w", encoding="utf-8") as f:
-            json.dump(serialisable, f, indent=2, ensure_ascii=False)
-        logger.info(f"Session saved: {path}")
+        temp_path = path.with_name(f"{path.stem}.{uuid.uuid4().hex}.tmp")
+        try:
+            with open(temp_path, "w", encoding="utf-8") as file:
+                json.dump(serialisable, file, indent=2, ensure_ascii=False)
+                file.flush()
+                os.fsync(file.fileno())
+            os.replace(temp_path, path)
+        finally:
+            if temp_path.exists():
+                temp_path.unlink(missing_ok=True)
+        logger.info("Session saved: %s", path)
         return str(path)
 
+    def touch_session(self, session: Dict[str, Any], persist: bool = False) -> None:
+        """Refresh last activity; optionally persist it for timeout accuracy."""
+        session["last_active"] = datetime.now(timezone.utc).isoformat()
+        if persist:
+            self.save_session_state(session)
+
     def load_session_state(self, session_id: str) -> Optional[Dict[str, Any]]:
-        path = Path(SESSIONS_DIR) / f"{session_id}.json"
+        path = self._session_path(session_id)
         if not path.exists():
             return None
-        with open(path, "r", encoding="utf-8") as f:
-            session = json.load(f)
-        last_active = datetime.fromisoformat(
-            session.get("last_active", "2000-01-01")
-        )
-        if datetime.utcnow() - last_active > timedelta(hours=SESSION_TIMEOUT_HOURS):
-            path.unlink(missing_ok=True)
+        try:
+            with open(path, "r", encoding="utf-8") as file:
+                session = json.load(file)
+            if not isinstance(session, dict):
+                return None
+            last_active = datetime.fromisoformat(
+                session.get("last_active", "2000-01-01")
+            )
+            if last_active.tzinfo is None:
+                last_active = last_active.replace(tzinfo=timezone.utc)
+            now = datetime.now(timezone.utc)
+            if now - last_active.astimezone(timezone.utc) > timedelta(hours=SESSION_TIMEOUT_HOURS):
+                path.unlink(missing_ok=True)
+                return None
+            # Restore expected fields for sessions created by older app versions.
+            session.setdefault("chat_history", [])
+            if not isinstance(session.get("workspaces"), dict):
+                session["workspaces"] = {}
+            active_workspace = session.get("active_workspace", DEFAULT_WORKSPACE_NAME)
+            if not isinstance(active_workspace, str) or not active_workspace.strip():
+                active_workspace = DEFAULT_WORKSPACE_NAME
+            session["active_workspace"] = active_workspace.strip()
+            if session["active_workspace"] not in session["workspaces"]:
+                session["workspaces"][session["active_workspace"]] = {
+                    "name": session["active_workspace"],
+                    "uploaded_docs": [], "total_chunks": 0, "total_pages": 0,
+                }
+            session.setdefault("query_count", 0)
+            session.setdefault("response_times", [])
+            session.setdefault("bookmarks", [])
+            self.touch_session(session, persist=True)
+            return session
+        except (OSError, ValueError, json.JSONDecodeError) as exc:
+            logger.warning("Could not restore session '%s': %s", session_id, exc)
             return None
-        return session
 
     def list_sessions(self) -> List[Dict[str, str]]:
         sessions = []
@@ -190,7 +257,9 @@ class SessionManager:
                 last_active = datetime.fromisoformat(
                     data.get("last_active", "2000-01-01")
                 )
-                if datetime.utcnow() - last_active > timedelta(
+                if last_active.tzinfo is None:
+                    last_active = last_active.replace(tzinfo=timezone.utc)
+                if datetime.now(timezone.utc) - last_active.astimezone(timezone.utc) > timedelta(
                     hours=SESSION_TIMEOUT_HOURS
                 ):
                     p.unlink(missing_ok=True)
@@ -248,7 +317,7 @@ class SessionManager:
     def export_as_text(self, session: Dict[str, Any]) -> str:
         lines = [
             "SmartDocs AI – Conversation Export",
-            f"Date: {datetime.utcnow().strftime('%Y-%m-%d %H:%M UTC')}",
+            f"Date: {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')}",
             f"Session ID: {session.get('session_id','')}",
             f"Workspace:  {self.get_active_workspace(session)}",
             "=" * 60, "",
@@ -266,7 +335,7 @@ class SessionManager:
         stats = self.get_statistics(session)
         lines = [
             "# SmartDocs AI – Conversation Export", "",
-            f"**Date:** {datetime.utcnow().strftime('%Y-%m-%d %H:%M UTC')}  ",
+            f"**Date:** {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')}  ",
             f"**Session:** `{stats['session_id']}`  ",
             f"**Workspace:** {stats['active_workspace']}  ",
             f"**Queries:** {stats['query_count']} | "

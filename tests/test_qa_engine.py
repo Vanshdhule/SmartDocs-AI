@@ -256,3 +256,60 @@ class TestSwitchModel:
                    return_value=_make_mock_llm()) as mock_build:
             engine.switch_model(original)
             mock_build.assert_not_called()   # no rebuild needed
+
+class TestCitationValidationAgainstRetrievedChunks:
+    def test_rejects_citation_to_page_not_retrieved(self, engine):
+        answer = "The tower was completed in 1889 according to the guide [Source: paris_guide.pdf, Page: 99]."
+        valid, invalid = engine.validate_citations(answer, SAMPLE_CHUNKS)
+        assert valid == []
+        assert invalid == [{"file": "paris_guide.pdf", "page": 99}]
+
+    def test_accepts_exact_source_and_page(self, engine):
+        valid, invalid = engine.validate_citations(
+            "[Source: paris_guide.pdf, Page: 4]", SAMPLE_CHUNKS,
+        )
+        assert valid == [{"file": "paris_guide.pdf", "page": 4}]
+        assert invalid == []
+
+    def test_finalize_marks_invalid_citation_and_does_not_pass_quality(self, engine):
+        answer = (
+            "The Eiffel Tower was completed in 1889 and is located in Paris, France. "
+            "[Source: paris_guide.pdf, Page: 99]"
+        )
+        result = engine.finalize_answer("When was it built?", answer, SAMPLE_CHUNKS)
+        assert result["citation_validation_passed"] is False
+        assert result["quality_check_passed"] is False
+        assert result["invalid_citations"] == [{"file": "paris_guide.pdf", "page": 99}]
+        assert "unverified citation omitted" in result["answer"]
+
+
+class TestModelSwitchFailureSafety:
+    def test_failed_switch_keeps_previous_model_and_chain(self, engine):
+        previous_model = engine.model
+        previous_chain = engine._chain
+        with patch("backend.qa_engine._build_langchain_llm", side_effect=RuntimeError("model unavailable")):
+            with pytest.raises(RuntimeError, match="model unavailable"):
+                engine.switch_model("provider/unavailable-model")
+        assert engine.model == previous_model
+        assert engine._chain is previous_chain
+
+    def test_reasoning_marker_split_across_stream_chunks_is_hidden(self, engine):
+        raw_parts = ["<thi", "nk>private", " reasoning", "</thi", "nk>Visible answer"]
+        visible = "".join(engine._hide_reasoning_stream(raw_parts))
+        assert visible == "Visible answer"
+
+
+def test_langchain_llm_disables_nemotron_thinking(monkeypatch):
+    """RAG gets normal visible text instead of a reasoning-only response."""
+    from unittest.mock import MagicMock, patch
+    import backend.qa_engine as qa_module
+
+    monkeypatch.setenv("NVIDIA_CHAT_API_KEY", "nvapi-test-key")
+    fake_llm = MagicMock()
+    with patch.object(qa_module, "ChatOpenAI", return_value=fake_llm) as mock_chat:
+        qa_module._build_langchain_llm("nvidia/nemotron-3.5-lightning-30b-a3b")
+
+    kwargs = mock_chat.call_args.kwargs
+    assert kwargs["extra_body"] == {
+        "chat_template_kwargs": {"enable_thinking": False}
+    }

@@ -98,3 +98,30 @@ class TestCreateChunks:
     def test_optimal_size_long_doc(self, chunker):
         long_text = "word " * 21000   # 21 000 tokens with cl100k_base → returns 1500
         assert chunker.calculate_optimal_chunk_size(long_text) == 1500
+
+class TestChunkerSettings:
+    def test_overlap_at_or_above_chunk_size_is_clamped(self, chunker):
+        chunks = chunker.chunk_by_tokens(
+            SAMPLE_TEXT, "overlap.pdf", 1, chunk_size=10, overlap=10,
+        )
+        assert len(chunks) > 1
+
+    def test_create_chunks_respects_configured_chunk_size(self, chunker):
+        chunker.default_chunk_size = 20
+        chunker.default_overlap = 2
+        chunker.merge_small_chunks = lambda items: items
+        chunks = chunker.create_chunks(
+            SAMPLE_TEXT, "size.pdf", 1, strategy="tokens",
+        )
+        assert chunks
+        assert all(chunk["token_count"] <= 20 for chunk in chunks)
+
+
+    def test_zero_sentence_overlap_does_not_retain_previous_sentences(self, chunker, monkeypatch):
+        monkeypatch.setattr("backend.text_chunker.sent_tokenize", lambda _text: ["one", "two", "three"])
+        monkeypatch.setattr(chunker, "count_tokens", lambda text: len(text.split()))
+        chunks = chunker.chunk_by_sentences(
+            "one two three", "sentences.pdf", 1,
+            max_tokens=1, overlap_sentences=0,
+        )
+        assert [chunk["text"] for chunk in chunks] == ["one", "two", "three"]

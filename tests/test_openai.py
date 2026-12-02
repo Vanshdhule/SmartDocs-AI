@@ -1,17 +1,17 @@
-# tests/test_api_helper.py
-"""Manual smoke test for OpenAIHelper (now NVIDIA NIM). Run with: python tests/test_api_helper.py"""
+"""Manual OpenAIHelper/NVIDIA NIM smoke test. Run: python tests/test_openai.py
+
+Not collected as a pytest test so an ordinary unit-test run never calls the API.
+"""
 from backend.openai_helper import OpenAIHelper
 
-def test_nvidia_connection():
-    try:
-        helper = OpenAIHelper()
-        print("API key loaded successfully")
-        if helper.test_connection():
-            print("NVIDIA NIM API connection successful!")
-        response = helper.get_completion("Reply with just: Yes")
-        print("\nNVIDIA NIM Response:", response)
-    except Exception as e:
-        print("\nERROR:", e)
+
+def run_nvidia_connection_smoke_test():
+    helper = OpenAIHelper()
+    if not helper.test_connection():
+        raise RuntimeError("NVIDIA NIM connection check failed")
+    response = helper.get_completion("Reply with just: Yes")
+    print("NVIDIA NIM response:", response)
+
 
 if __name__ == "__main__":
-    test_nvidia_connection()
+    run_nvidia_connection_smoke_test()

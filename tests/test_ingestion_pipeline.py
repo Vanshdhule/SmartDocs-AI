@@ -5,7 +5,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import pytest
 from unittest.mock import patch, MagicMock
 
-FAKE_EMB   = [0.01] * 1024
+FAKE_EMB   = [0.01] * 2048
 FAKE_PAGES = [
     {"page_number": 1, "text": "Artificial intelligence transforms industries."},
     {"page_number": 2, "text": "Machine learning enables computers to learn."},
@@ -14,15 +14,19 @@ FAKE_PAGES = [
 def _make_file(name="test.pdf"):
     f = io.BytesIO(b"%PDF-1.4 fake"); f.name = name; f.size = 20; return f
 
-def _mock_pipeline(tmp_path, monkeypatch, workspace="Default"):
+def _mock_pipeline(tmp_path, monkeypatch, workspace="Default", request=None):
     monkeypatch.setenv("NVIDIA_EMBEDDING_API_KEY", "nvapi-test")
     monkeypatch.setattr("backend.embeddings.EMBEDDING_CACHE_FILE", tmp_path / "cache.json")
     ctx = [
         patch("backend.pdf_processor.PYMUPDF_AVAILABLE", True),
         patch("backend.pdf_processor.fitz"),
         patch("backend.embeddings.OpenAI"),
+        patch("backend.ingestion_pipeline.VectorDatabase"),
     ]
-    for c in ctx: c.start()
+    for c in ctx:
+        c.start()
+        if request is not None:
+            request.addfinalizer(c.stop)
     import fitz as mock_fitz_mod
     from unittest.mock import MagicMock as MM
     mock_doc = MM(); mock_doc.is_encrypted = False; mock_doc.page_count = 2
@@ -38,18 +42,23 @@ def _mock_pipeline(tmp_path, monkeypatch, workspace="Default"):
     embmod.OpenAI.return_value = mock_client
     from backend.ingestion_pipeline import DocumentIngestion
     from backend.vector_db import VectorDatabase
+    # Create a real VectorDatabase with tmp_path persist_dir
+    real_vdb = VectorDatabase(persist_dir=str(tmp_path / f"ch_{workspace}"), workspace=workspace)
+    # Patch the VectorDatabase constructor in ingestion_pipeline to return our instance
+    import backend.ingestion_pipeline as ingmod
+    ingmod.VectorDatabase.return_value = real_vdb
     pip = DocumentIngestion(workspace=workspace)
-    pip.vector_db = VectorDatabase(persist_dir=str(tmp_path / f"ch_{workspace}"), workspace=workspace)
+    pip.vector_db = real_vdb
     pip.embedding_generator.client = mock_client
     return pip
 
 @pytest.fixture
-def pipeline(tmp_path, monkeypatch):
-    return _mock_pipeline(tmp_path, monkeypatch, "Default")
+def pipeline(tmp_path, monkeypatch, request):
+    return _mock_pipeline(tmp_path, monkeypatch, "Default", request)
 
 @pytest.fixture
-def pipeline_ws(tmp_path, monkeypatch):
-    return _mock_pipeline(tmp_path, monkeypatch, "Test WS")
+def pipeline_ws(tmp_path, monkeypatch, request):
+    return _mock_pipeline(tmp_path, monkeypatch, "Test WS", request)
 
 class TestProcessSingleDocument:
     def test_success_result_shape(self, pipeline):
@@ -109,3 +118,30 @@ class TestRollback:
         assert pipeline.vector_db.get_collection_stats()["count"] == 2
         pipeline.rollback_on_error(fake_ids)
         assert pipeline.vector_db.get_collection_stats()["count"] == 0
+
+class TestStagedReplacement:
+    def test_failed_replacement_keeps_previously_indexed_version(self, pipeline, monkeypatch):
+        first = _make_file("replace.pdf")
+        original_result = pipeline.process_single_document(first, generate_summary=False)
+        assert original_result["success"] is True
+        original_ids = pipeline.vector_db.get_source_file_ids("replace.pdf")
+        assert original_ids
+
+        monkeypatch.setattr(
+            pipeline.pdf_processor,
+            "extract_text",
+            lambda _file: [
+                {"page_number": 1, "text": "A changed version with different content."},
+            ],
+        )
+        monkeypatch.setattr(
+            pipeline.vector_db,
+            "add_documents",
+            lambda _chunks: (_ for _ in ()).throw(RuntimeError("simulated storage failure")),
+        )
+        first.seek(0)
+        failed = pipeline.process_single_document(
+            first, replace_existing=True, generate_summary=False,
+        )
+        assert failed["success"] is False
+        assert pipeline.vector_db.get_source_file_ids("replace.pdf") == original_ids
