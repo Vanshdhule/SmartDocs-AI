@@ -4,7 +4,7 @@ import sys, os
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import pytest
 
-FAKE_EMB = [0.1] * 1024  # 1024-dim: NVIDIA nv-embedqa-e5-v5
+FAKE_EMB = [0.1] * 2048  # 2048-dim: NVIDIA Nemotron 3.5 Embed 1B
 
 def make_chunk(chunk_id="chunk_001", source="test.pdf", page=1, idx=0):
     return {"chunk_id": chunk_id, "text": f"Sample text for chunk {idx}",
@@ -111,3 +111,18 @@ class TestCollectionStats:
         assert db.get_collection_stats()["is_empty"] is True
     def test_workspace_in_stats(self, db_ws):
         assert db_ws.get_collection_stats()["workspace"] == "Test Workspace"
+
+class TestRetrievalMetricAndUpsert:
+    def test_new_collection_uses_cosine_distance(self, db):
+        assert db.distance_space == "cosine"
+
+    def test_upsert_replaces_content_without_duplicate_id(self, db):
+        first = make_chunk(chunk_id="stable_id")
+        db.add_documents([first])
+        replacement = make_chunk(chunk_id="stable_id")
+        replacement["text"] = "Updated text for the same chunk ID"
+        db.add_documents([replacement])
+        assert db.get_collection_stats()["count"] == 1
+        assert db.collection.get(ids=["stable_id"], include=["documents"])["documents"] == [
+            "Updated text for the same chunk ID"
+        ]

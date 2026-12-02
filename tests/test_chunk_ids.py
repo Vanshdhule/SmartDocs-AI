@@ -1,49 +1,57 @@
-"""Test globally unique chunk ID generation"""
+"""Regression tests for deterministic, page-aware SmartDocs chunk IDs."""
+import os
+import sys
+
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
+
 from backend.text_chunker import TextChunker
 
-# Initialize chunker
-chunker = TextChunker()
 
-# Test with two different documents
-chunks1 = chunker.create_chunks(
-    text="This is a test document with some text for testing.",
-    source_file="document1.pdf",
-    page_number=1
-)
+def test_chunk_ids_are_unique_across_pages_of_the_same_pdf():
+    chunker = TextChunker(default_chunk_size=100, default_overlap=20)
+    page_one = chunker.chunk_by_tokens(
+        "This is page one of the same PDF.", "same_document.pdf", 1,
+        chunk_size=100, overlap=20,
+    )
+    page_two = chunker.chunk_by_tokens(
+        "This is page two of the same PDF.", "same_document.pdf", 2,
+        chunk_size=100, overlap=20,
+    )
+    ids = [chunk["chunk_id"] for chunk in page_one + page_two]
+    assert len(ids) == len(set(ids))
+    assert page_one[0]["chunk_id"] != page_two[0]["chunk_id"]
 
-chunks2 = chunker.create_chunks(
-    text="This is another test document with different content.",
-    source_file="document2.pdf",
-    page_number=1
-)
 
-chunks3 = chunker.create_chunks(
-    text="This is the same document as the first one.",
-    source_file="document1.pdf",  # Same filename as chunks1
-    page_number=2
-)
+def test_chunk_ids_are_unique_across_many_chunks_and_pages():
+    chunker = TextChunker(default_chunk_size=5, default_overlap=1)
+    text = "one two three four five six seven eight nine ten eleven twelve"
+    chunks = [
+        chunk
+        for page in (1, 2, 3)
+        for chunk in chunker.chunk_by_tokens(
+            text, "multi_page.pdf", page, chunk_size=5, overlap=1,
+        )
+    ]
+    ids = [chunk["chunk_id"] for chunk in chunks]
+    assert len(chunks) > 3
+    assert len(ids) == len(set(ids))
 
-print("=" * 60)
-print("Testing Globally Unique Chunk IDs")
-print("=" * 60)
 
-print(f"\n✅ Document 1 (document1.pdf):")
-print(f"   Chunk ID: {chunks1[0]['chunk_id']}")
-print(f"   Pattern: <doc_hash>_<chunk_index>")
+def test_document_fingerprint_separates_replacements_with_same_filename():
+    chunker = TextChunker(default_chunk_size=100, default_overlap=20)
+    old = chunker.create_chunks(
+        "old content", "same.pdf", 1, document_id="fingerprint_old",
+    )
+    new = chunker.create_chunks(
+        "new content", "same.pdf", 1, document_id="fingerprint_new",
+    )
+    assert old[0]["chunk_id"] != new[0]["chunk_id"]
 
-print(f"\n✅ Document 2 (document2.pdf):")
-print(f"   Chunk ID: {chunks2[0]['chunk_id']}")
-print(f"   Different hash from Document 1: {chunks1[0]['chunk_id'].split('_')[0] != chunks2[0]['chunk_id'].split('_')[0]}")
 
-print(f"\n✅ Document 1 again (document1.pdf, page 2):")
-print(f"   Chunk ID: {chunks3[0]['chunk_id']}")
-print(f"   Same doc hash as first: {chunks1[0]['chunk_id'].split('_')[0] == chunks3[0]['chunk_id'].split('_')[0]}")
-
-print(f"\n✅ Global Uniqueness Test:")
-all_ids = [chunks1[0]['chunk_id'], chunks2[0]['chunk_id'], chunks3[0]['chunk_id']]
-print(f"   All IDs unique: {len(all_ids) == len(set(all_ids))}")
-print(f"   IDs: {all_ids}")
-
-print("\n" + "=" * 60)
-print("✅ Chunk ID system working correctly!")
-print("=" * 60)
+def test_chunk_id_contains_page_and_chunk_components():
+    chunker = TextChunker(default_chunk_size=100, default_overlap=20)
+    chunks = chunker.chunk_by_tokens(
+        "Check the ID components.", "components.pdf", 7,
+        chunk_size=100, overlap=20,
+    )
+    assert chunks[0]["chunk_id"].endswith("_p7_c0")

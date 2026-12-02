@@ -12,8 +12,11 @@ def cleaner():
 class TestRemoveExtraWhitespace:
     def test_collapses_multiple_spaces(self, cleaner):
         assert cleaner.remove_extra_whitespace("hello   world") == "hello world"
-    def test_collapses_newlines(self, cleaner):
-        assert cleaner.remove_extra_whitespace("hello\n\nworld") == "hello world"
+    def test_preserves_paragraph_breaks(self, cleaner):
+        assert cleaner.remove_extra_whitespace("hello\n\nworld") == "hello\n\nworld"
+
+    def test_collapses_repeated_blank_lines(self, cleaner):
+        assert cleaner.remove_extra_whitespace("hello\n\n\nworld") == "hello\n\nworld"
     def test_empty_string(self, cleaner):
         assert cleaner.remove_extra_whitespace("") == ""
     def test_only_whitespace(self, cleaner):
@@ -87,3 +90,8 @@ class TestCleanText:
         result = cleaner.clean_text("XAI, fMRI, CNN, and ViT are ML acronyms.")
         assert "XAI" in result
         assert "fMRI" in result
+
+def test_clean_text_preserves_paragraph_boundaries(cleaner):
+    text = "Heading\nFirst paragraph.\n\nSecond paragraph."
+    cleaned = cleaner.clean_text(text)
+    assert "First paragraph.\n\nSecond paragraph." in cleaned

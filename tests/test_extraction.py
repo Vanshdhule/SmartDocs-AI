@@ -1,39 +1,26 @@
-# test_extraction.py
+"""Manual local PDF extraction smoke test. Run: python tests/test_extraction.py"""
+from pathlib import Path
 
-from backend.pdf_processor import PDFProcessor, PDFProcessingError
+from backend.pdf_processor import PDFProcessor
 
 PDF_FILES = [
-    r"uploads\Albert_Einstein,_John_Stachel,_Roger_Penrose_Einstein's_Miraculous.pdf"
+    Path("uploads/Albert_Einstein,_John_Stachel,_Roger_Penrose_Einstein's_Miraculous.pdf"),
 ]
 
 
-def test_pdf_extraction():
+def run_pdf_extraction_smoke_test():
     processor = PDFProcessor()
-    
-    for pdf_path in PDF_FILES:
-        print("=" * 80)
-        print(f"Testing PDF: {pdf_path}")
-
-        try:
-            # Open the PDF file and pass the file object
-            with open(pdf_path, "rb") as pdf_file:
-                pages = processor.extract_text(pdf_file)
-
-            print(f"Total Pages  : {len(pages)}")
-            print("-" * 40)
-
-            for page_data in pages:
-                page_num = page_data["page_number"]
-                text = page_data["text"]
-                preview = text[:300].replace("\n", " ")
-                print(f"[Page {page_num}] {preview}...")
-
-        except PDFProcessingError as e:
-            print(f"ERROR: {e}")
-
-        except Exception as e:
-            print(f"Unexpected error: {e}")
+    for path in PDF_FILES:
+        if not path.exists():
+            print(f"SKIP: PDF not found: {path}")
+            continue
+        with path.open("rb") as file_obj:
+            pages = processor.extract_text(file_obj)
+        print(f"{path}: {len(pages)} pages")
+        for page in pages:
+            preview = page["text"][:300].replace("\n", " ")
+            print(f"[Page {page['page_number']}] {preview}")
 
 
 if __name__ == "__main__":
-    test_pdf_extraction()
+    run_pdf_extraction_smoke_test()

@@ -1,0 +1,99 @@
+"""SmartDocs AI — Centralised Configuration Package.
+
+Re-exports all configuration constants from config.config for convenient imports.
+"""
+from config.config import (
+    # NVIDIA
+    NVIDIA_BASE_URL,
+    NVIDIA_CHAT_API_KEY,
+    NVIDIA_EMBEDDING_API_KEY,
+    # Models
+    PRIMARY_MODEL,
+    SECONDARY_MODEL,
+    AVAILABLE_MODELS,
+    CHAT_MODEL,
+    # Embeddings
+    EMBEDDING_MODEL,
+    EMBEDDING_DIMENSION,
+    # Retry / rate-limit
+    MAX_RETRIES,
+    MAX_REQUESTS_PER_MINUTE,
+    EMBEDDING_BATCH_SIZE,
+    # Workspace / Collection
+    WORKSPACE_COLLECTION_PREFIX,
+    DEFAULT_WORKSPACE_NAME,
+    # Vector database
+    CHROMA_PERSIST_DIR,
+    # Embedding cache
+    EMBEDDING_CACHE_FILE,
+    MAX_CACHE_ENTRIES,
+    # Chunking
+    DEFAULT_CHUNK_SIZE,
+    DEFAULT_CHUNK_OVERLAP,
+    DEFAULT_CHUNK_STRATEGY,
+    # Search / retrieval
+    DEFAULT_TOP_K,
+    DEFAULT_SIMILARITY_THRESHOLD,
+    # File validation
+    MAX_FILE_SIZE_MB,
+    ALLOWED_EXTENSIONS,
+    MAX_QUERY_LENGTH,
+    # Session management
+    SESSIONS_DIR,
+    SESSION_TIMEOUT_HOURS,
+    AUTO_SAVE_EVERY,
+    # Logging
+    LOG_DIR,
+    LOG_FILE,
+    # Uploads
+    UPLOADS_DIR,
+    # QA Engine
+    QA_MAX_CONTEXT_TOKENS,
+    QA_TEMPERATURE,
+    QA_TOP_P,
+    CONVERSATION_HISTORY_TURNS,
+    # Summarisation
+    SUMMARY_CHUNKS,
+    # Project root
+    ROOT_DIR,
+)
+
+__all__ = [
+    "NVIDIA_BASE_URL",
+    "NVIDIA_CHAT_API_KEY",
+    "NVIDIA_EMBEDDING_API_KEY",
+    "PRIMARY_MODEL",
+    "SECONDARY_MODEL",
+    "AVAILABLE_MODELS",
+    "CHAT_MODEL",
+    "EMBEDDING_MODEL",
+    "EMBEDDING_DIMENSION",
+    "MAX_RETRIES",
+    "MAX_REQUESTS_PER_MINUTE",
+    "EMBEDDING_BATCH_SIZE",
+    "WORKSPACE_COLLECTION_PREFIX",
+    "DEFAULT_WORKSPACE_NAME",
+    "CHROMA_PERSIST_DIR",
+    "EMBEDDING_CACHE_FILE",
+    "MAX_CACHE_ENTRIES",
+    "DEFAULT_CHUNK_SIZE",
+    "DEFAULT_CHUNK_OVERLAP",
+    "DEFAULT_CHUNK_STRATEGY",
+    "DEFAULT_TOP_K",
+    "DEFAULT_SIMILARITY_THRESHOLD",
+    "MAX_FILE_SIZE_MB",
+    "ALLOWED_EXTENSIONS",
+    "MAX_QUERY_LENGTH",
+    "SESSIONS_DIR",
+    "SESSION_TIMEOUT_HOURS",
+    "AUTO_SAVE_EVERY",
+    "LOG_DIR",
+    "LOG_FILE",
+    "UPLOADS_DIR",
+    "QA_MAX_CONTEXT_TOKENS",
+    "QA_TEMPERATURE",
+    "QA_TOP_P",
+    "CONVERSATION_HISTORY_TURNS",
+    "SUMMARY_CHUNKS",
+    "ROOT_DIR",
+]
