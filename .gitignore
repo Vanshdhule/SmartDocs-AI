@@ -71,6 +71,7 @@ test_embeddings_output.json
 /AGENTS.md
 /opencode.json
 /SKILLS-INDEX.md
+/API_SETUP.md
 
 # ChromaDB and migration data
 data/chroma_db/
